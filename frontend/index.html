@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="style.css">
+    <title>Document Q&A</title>
+</head>
+<body>
+    <!-- main -->
+        <div class="main">
+            <div class="content">
+                <h1>Document Q&A</h1>
+                <div class="convo-box" id="convoBox"></div>
+                <div class="uploaded-files" id="uploadedFiles"></div>
+                <div class="chatbar">
+                    <form id="chatForm">
+                        <input type="text" id="userInput" placeholder="Ask a question..." required>
+                        <button id="sendbtn" type="submit">Send</button>
+                    </form>
+                </div>
+                <div class="file-upload">
+                    <label for="fileInput" class="file-label">Choose a PDF file</label>
+                    <input
+                        type="file"
+                        id="fileInput"
+                        name="files"
+                        accept=".pdf,application/pdf"
+                        multiple
+                    >
+                </div>
+                
+            </div>
+        </div>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify/dist/purify.min.js"></script>
+<script src="script.js"></script>
+</body>
+</html>
