@@ -1,14 +1,23 @@
 .app-layout {
     display: flex;
+    width: 100%;
     min-height: 100vh;
+    overflow: hidden;
 }
+
 
 .sidebar {
     width: 260px;
     min-width: 260px;
+    height: 100vh;
+    position: sticky;
+    top: 0;
     padding: 20px;
     background: #202123;
     color: white;
+    overflow-y: auto;
+    box-sizing: border-box;
+    flex-shrink: 0;
 }
 
 .sidebar button {
@@ -31,11 +40,35 @@
     gap: 8px;
 }
 
+.chat-history-item {
+    width: 100%;
+    padding: 12px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: white;
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.chat-history-item:hover {
+    background: #393a3d;
+}
+
+.chat-history-item.selected {
+    background: #45464a;
+}
+
 .main {
     flex: 1;
     min-width: 0;
+    min-height: 100vh;
+    width: auto;
+    box-sizing: border-box;
 }
-
 
 * {
     box-sizing: border-box;

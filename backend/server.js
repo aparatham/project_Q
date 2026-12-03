@@ -1,3 +1,4 @@
+
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
@@ -5,13 +6,15 @@ import Groq from 'groq-sdk';
 import multer from 'multer';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import {parsePDF} from './parser.js';
+import { parsePDF } from './parser.js';
+import { randomUUID } from 'crypto';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 dotenv.config();
-let documentChunks = [];
-const app=express();
+
+const conversations = new Map();
+const app = express();
 
 app.use((req, res, next) => {
     console.log("Incoming request:", req.method, req.url);
@@ -23,21 +26,25 @@ app.get('/api/health', (req, res) => {
 });
 
 app.use(cors({
-    origin: ['http://127.0.0.1:3000', 'http://localhost:3000']
+    origin: [
+        'http://127.0.0.1:3000',
+        'http://localhost:3000',
+        'http://127.0.0.1:4123',
+        'http://localhost:4123'
+    ]
 }));
 
 app.use(express.json());
 
-
 app.use(express.static(path.join(__dirname, '..', 'frontend')));
 
-const PORT=process.env.PORT || 3000;
+const PORT = process.env.PORT || 3000;
 
 const upload = multer({
     storage: multer.memoryStorage(),
-    limits:{
-        files:3,
-        fileSize: 10*1024*1024
+    limits: {
+        files: 3,
+        fileSize: 10 * 1024 * 1024
     }
 });
 
@@ -46,72 +53,117 @@ const groq = new Groq({
 });
 
 
+// CREATE NEW CHAT
+app.post('/api/chats', (req, res) => {
+    const id = randomUUID();
+
+    const conversation = {
+        id,
+        title: "New Chat",
+        messages: [],
+        documentChunks: [],
+        files: [],
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+    };
+
+    conversations.set(id, conversation);
+
+    res.json({
+        success: true,
+        chat: conversation
+    });
+});
 
 
-// app.post('/api/test-gemini', async (req, res) => {
-//     const start = Date.now();
+//CHAT HISTORY
+app.get('/api/chats', (req, res) => {
+    const chats = Array.from(conversations.values())
+        .map(chat => ({
+            id: chat.id,
+            title: chat.title,
+            createdAt: chat.createdAt,
+            updatedAt: chat.updatedAt
+        }))
+        .sort((a, b) => b.updatedAt - a.updatedAt);
 
-//     try {
-//         const completion = await groq.chat.completions.create({
-//             model: 'openai/gpt-oss-20b',
-//             messages: [
-//                 {
-//                     role: 'user',
-//                     content: 'Reply with just the word HELLO.'
-//                 }
-//             ]
-//         });
+    res.json({
+        success: true,
+        chats
+    });
+});
 
-//         const answer = completion.choices[0].message.content;
 
-//         console.log(`Groq response: ${Date.now() - start} ms`);
+app.get('/api/chats/:id', (req, res) => {
+    const conversation = conversations.get(req.params.id);
 
-//         res.json({
-//             success: true,
-//             answer: answer,
-//             time: Date.now() - start
-//         });
-
-//     } catch (error) {
-//         console.error('Groq error:', error);
-
-//         res.status(500).json({
-//             success: false,
-//             error: error.message
-//         });
-//     }
-// });
-
-app.post('/api/ask', async (req, res) => {
-
-    const question = req.body?.question;
-    if (!question || typeof question !== 'string') {
-        return res.status(400).json({ success: false, error: "Missing 'question' in request body." });
+    if (!conversation) {
+        return res.status(404).json({
+            success: false,
+            error: "Chat not found."
+        });
     }
 
-    if (documentChunks.length === 0) {
-    return res.json({
-        success: false,
-        answer: "Please upload a PDF before asking questions."
+    res.json({
+        success: true,
+        chat: {
+            id: conversation.id,
+            title: conversation.title,
+            messages: conversation.messages,
+            files: conversation.files,
+            createdAt: conversation.createdAt,
+            updatedAt: conversation.updatedAt
+        }
     });
-}
+});
+
+
+// ASK QUESTION
+app.post('/api/ask', async (req, res) => {
+
+    const { chatId, question } = req.body;
+
+    if (!chatId || !question || typeof question !== 'string') {
+        return res.status(400).json({
+            success: false,
+            error: "Missing chatId or question."
+        });
+    }
+
+    const conversation = conversations.get(chatId);
+
+    if (!conversation) {
+        return res.status(404).json({
+            success: false,
+            error: "Chat not found."
+        });
+    }
+
+    const documentChunks = conversation.documentChunks;
+
+    if (documentChunks.length === 0) {
+        return res.json({
+            success: false,
+            answer: "Please upload a PDF before asking questions."
+        });
+    }
 
     const context = documentChunks.map(chunk => {
         return `
-    Filename: ${chunk.filename}
-    Page: ${chunk.pagenum}
-    Content:
-    ${chunk.text}
-    `;
+Filename: ${chunk.filename}
+Page: ${chunk.pagenum}
+Content:
+${chunk.text}
+`;
     }).join('\n\n');
 
-    try{
+    try {
         const completion = await groq.chat.completions.create({
             model: 'openai/gpt-oss-20b',
             messages: [
-    {
-        role: 'system',
-        content: `
+                {
+                    role: 'system',
+                    content: `
 You are a document question-answering assistant.
 
 Use ONLY the information provided in the uploaded documents.
@@ -127,25 +179,41 @@ RULES:
 7. Never use outside knowledge to fill missing values.
 8. Distinguish between directly stated values and calculated values.
 `
-    },
-    {
-        role: 'user',
-        content: `
+                },
+                {
+                    role: 'user',
+                    content: `
 DOCUMENT CONTEXT:
 ${context}
 
 QUESTION:
 ${question}
 `
-    }
-]
+                }
+            ]
         });
+
+        const answer = completion.choices[0].message.content;
+
+        conversation.messages.push(
+            { role: 'user', content: question },
+            { role: 'assistant', content: answer }
+        );
+
+        if (conversation.title === "New Chat") {
+            conversation.title = question.slice(0, 40);
+        }
+
+        conversation.updatedAt = Date.now();
+
         res.json({
             success: true,
-            answer: completion.choices[0].message.content
+            answer
         });
+
     } catch (error) {
         console.error('Groq error:', error);
+
         res.status(500).json({
             success: false,
             error: error.message
@@ -154,18 +222,38 @@ ${question}
 });
 
 
-app.post('/api/upload', upload.array('files',3), async(req,res)=>{
+// UPLOAD PDF
+app.post('/api/upload', upload.array('files', 3), async (req, res) => {
 
     if (!req.files || req.files.length === 0) {
-    return res.status(400).json({
-        success: false,
-        message: "No PDF files uploaded"
-    });
-}
+        return res.status(400).json({
+            success: false,
+            message: "No PDF files uploaded"
+        });
+    }
+
+    const chatId = req.body.chatId;
+    const conversation = conversations.get(chatId);
+
+    if (!conversation) {
+        return res.status(404).json({
+            success: false,
+            error: "Chat not found."
+        });
+    }
+
     try {
         const allChunks = [];
 
         for (const file of req.files) {
+
+            if (path.extname(file.originalname).toLowerCase() !== '.pdf') {
+                return res.status(400).json({
+                    success: false,
+                    error: `${file.originalname} is not a PDF file.`
+                });
+            }
+
             const chunks = await parsePDF(
                 file.buffer,
                 file.originalname
@@ -174,39 +262,57 @@ app.post('/api/upload', upload.array('files',3), async(req,res)=>{
             allChunks.push(...chunks);
         }
 
-        documentChunks = allChunks;
+        conversation.documentChunks.push(...allChunks);
 
-        console.log("Stored chunks:", documentChunks.length);
+        conversation.files.push(
+            ...req.files.map(file => file.originalname)
+        );
+
+        conversation.updatedAt = Date.now();
+
+        console.log(
+            `Stored ${allChunks.length} chunks in chat ${chatId}`
+        );
+
         res.json({
-            success:true,
-            message:"PDFs processed",
+            success: true,
+            message: "PDFs processed",
             totalChunks: allChunks.length,
             files: req.files.map(file => file.originalname)
         });
+
     } catch (error) {
         console.error('Upload/parse error:', error);
-        res.status(500).json({ success: false, error: error.message });
+
+        res.status(500).json({
+            success: false,
+            error: error.message
+        });
     }
 });
 
-
-
-app.get('/api/test-route', (req, res) => {
-    res.json({ message: "Test route works!" });
-});
-
-
+// UNKNOWN
 app.use('/api', (req, res) => {
-    res.status(404).json({ success: false, error: `No such route: ${req.method} ${req.originalUrl}` });
+    res.status(404).json({
+        success: false,
+        error: `No such route: ${req.method} ${req.originalUrl}`
+    });
 });
 
 
+// ERROR HANDLER
 app.use((err, req, res, next) => {
     console.error('Unhandled error:', err);
-    res.status(err.status || 500).json({ success: false, error: err.message });
+
+    res.status(err.status || 500).json({
+        success: false,
+        error: err.message
+    });
 });
 
-app.listen(PORT,()=>{
+
+// START
+app.listen(PORT, () => {
     console.log(`Server is running on port ${PORT}`);
     console.log(`Open: http://127.0.0.1:${PORT}`);
     console.log(`Health: http://127.0.0.1:${PORT}/api/health`);
